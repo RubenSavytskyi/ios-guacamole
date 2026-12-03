@@ -3663,3 +3663,16 @@ What it took today (in order): 0058 HID services (Apple IOHIDFamily-1915 user cl
 - [verified] `tools/tahoe-mkboot.sh` produced `tahoe-firstboot-0029.img`, 32,972,800 B, sha256 `d42e9d79...`; boot-args unchanged (`debug=0xc serial=3 -v cpus=1 keepsyms=1 wdt=-1 -noprogress`).
 - Next: phone must be connected. `adb reboot bootloader` (or Vol-Down+Power), then `tools\platform-tools\fastboot.exe boot tahoe-firstboot-0029.img` (temporary boot, nothing flashed).
 - [expected decode] row 3 slot 3 green = 2 MiB window reused; row 2 slot 5 cyan + row 3 slots 7-9 = `PE_initialize_console` returned; row 2 slot 9 yellow = text console enabled. Kernel text should then appear on the panel. If the screen stays mark-only, boot `sweetfb_fullmap=1` and read the panic from the live console.
+
+## Tahoe firstboot: patch 0030 forces the console geometry and proves the write (2026-12-03)
+
+- [verified] 0029 device test: row 2 slots 0-5 = green, blue, yellow, white, magenta, cyan; row 2 slot 9 yellow (gc_enable(TRUE) returned). No kernel text, no black band, screen still red.
+- [verified] That combination is decisive: c_clear_screen() clears exactly info.v_height (364) scanlines from info.v_baseaddr, which covers rows 2 and 3 (y=128, y=192). Those pre-clear marks are still visible, so the clear wrote nowhere, while sweet_fb_mark() (its own ml_io_map_wcomb pointer) obviously writes to the displayed buffer. So info.v_depth == 0 (vc routines early-return) or info.v_baseaddr != sweet_fb_console_base at clear time, even though initialize_screen() should have set both from PE_state.video (depth 32, stride 5760, 1440x3120) and the 2 MiB window.
+- [verified] 0030 (commit 59d0521, patch patches/0030-sweet-fb-console-force-geometry.patch, applies forward on 34e6b19, LF-only, purely additive so criterion (h) stays satisfied): after the 2 MiB window is chosen, it forces _depth=32, _rowbytes=5760, _width=1440, _height=0x200000/5760=364 and _baseaddr=sweet_fb_console_base; it also samples framebuffer pixel 0 before and after gc_enable(TRUE), paints 48 white scanlines at y=250 through the console base, and paints one row of verdict blocks at row 6 (y=384, outside the cleared band):
+  - slot 0 green = depth 32, slot 1 green = stride 5760, slot 2 green = height 364, slot 3 green = base == console base;
+  - slot 4 white = this row survived the clear (sanity);
+  - slot 5 green = pixel 0 reads 0 after the clear (the clear really wrote);
+  - slot 6 green = pixel 0 was non-zero before the clear (the console base points at the splash buffer);
+  - slot 7 yellow = that splash pixel was red.
+- [verified] It also kprintfs sweet0030: d=.. rb=.. h=.. rows=.. cols=.. base=.. cb=.. px0=.. px1=.. raw d=.. rb=.. h=.. pa=.., so a working console prints the raw boot geometry itself.
+- [expected decode] If the clear now works: top 364 scanlines black, white text starting at the top-left, white band at y=250, row 6 all green except slot 7 yellow. If the clear still does not: row 6 shows which field was wrong (red = mismatch) and pixel 0 read-back stays non-zero.
